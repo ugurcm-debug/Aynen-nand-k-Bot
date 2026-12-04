@@ -4,7 +4,6 @@ const http = require('http');
 
 dns.setDefaultResultOrder('ipv4first');
 
-// Render uyku modunu (Sleep Mode) engellemek için mini HTTP sunucusu
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Bot aktif ve calisiyor!\n');
@@ -60,7 +59,6 @@ process.on('uncaughtException', error => {
     console.error('⚠️ Kritik hata önlendi:', error.message);
 });
 
-// Çoklu lobi havuzu
 const lobbies = new Map();
 
 client.once('ready', () => {
@@ -81,8 +79,8 @@ client.on('messageCreate', async message => {
             started: false,
             phase: 'lobby',
             settings: {
-                discussionTime: 60, // Gündüz Tartışma Süresi (Saniye)
-                nightTime: 30       // Gece Süresi (Saniye)
+                discussionTime: 60,
+                nightTime: 30
             },
             roles: {},
             alive: new Set(),
@@ -385,4 +383,3 @@ async function cleanupGame(lobi) {
 }
 
 client.login(process.env.DISCORD_TOKEN);
-```[cite: 5, 8]
