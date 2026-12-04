@@ -84,6 +84,7 @@ client.on('messageCreate', async message => {
         const lobbyId = `${message.guild.id}_${Date.now()}`;
 
         lobbies.set(lobbyId, {
+            id: lobbyId,
             guild: message.guild,
             hostId: message.author.id,
             players: new Set([message.author.id]),
@@ -377,6 +378,38 @@ async function setupGameChannelsAndStart(lobi) {
         }
 
         await chatChannel.send(`🚀 **Oyun Başladı!** (Süreler: Gündüz Tartışma: ${lobi.settings.discussionTime}s | Gece: ${lobi.settings.nightTime}s)`);
+
+        // --- LOG TABLOSU OLUŞTURMA (Siyah / Kırmızı / Yeşil Sütunlar) ---
+        let logText = "```prolog\n";
+        logText += "---------------------------------------------------------\n";
+        logText += " OYUNCU ADI         | ROLÜ               | DURUMU       \n";
+        logText += "---------------------------------------------------------\n";
+
+        for (let i = 0; i < total; i++) {
+            const uid = players[i];
+            const member = await guild.members.fetch(uid).catch(() => null);
+            const username = member ? member.user.username : 'Bilinmeyen';
+            const role = lobi.roles[uid];
+            
+            const paddedName = username.slice(0, 18).padEnd(18, ' ');
+            const paddedRole = role.slice(0, 18).padEnd(18, ' ');
+            const status = "🟢 Hayatta";
+
+            logText += `${paddedName} | ${paddedRole} | ${status}\n`;
+        }
+        logText += "---------------------------------------------------------\n";
+        logText += "```";
+
+        const logChannel = guild.channels.cache.find(c => c.name.includes('bot-logları') && c.type === ChannelType.GuildText);
+        if (logChannel) {
+            const logEmbed = new EmbedBuilder()
+                .setTitle('📊 Oyun Başlangıç Logu & Rol Dağılımı')
+                .setDescription(`Lobi ID: \`${lobi.id}\`\nToplam Oyuncu: **${total}**\n\n${logText}`)
+                .setColor(0x2f3136)
+                .setTimestamp();
+
+            await logChannel.send({ embeds: [logEmbed] });
+        }
 
     } catch (err) {
         console.error('Kanal kurulum hatası:', err);
