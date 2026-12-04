@@ -69,7 +69,7 @@ client.on('messageCreate', async message => {
     if (message.author.bot) return;
 
     if (message.content === '!oyunkur') {
-        const lobbyId = `${message.guild.id}_${message.channel.id}_${Date.now()}`;
+        const lobbyId = `${message.guild.id}_${Date.now()}`;
 
         lobbies.set(lobbyId, {
             guild: message.guild,
@@ -77,7 +77,6 @@ client.on('messageCreate', async message => {
             players: new Set([message.author.id]),
             password: null,
             started: false,
-            phase: 'lobby',
             settings: {
                 discussionTime: 60,
                 nightTime: 30
@@ -97,8 +96,8 @@ async function sendLobbyMessage(channel, lobbyId) {
     const lobi = lobbies.get(lobbyId);
     if (!lobi) return;
 
-    const playerList = Array.from(lobi.players).map(id => `<@${id}>`).join('\n') || '*Henüz kimse katılmadı.*';
-    const pwdStatus = lobi.password ? `🔒 Şifreli Lobi (Kod: \`${lobi.password}\`)` : `🔓 Açık Lobi (Şifresiz)`;
+    const playerList = Array.from(lobbies.get(lobbyId).players).map(id => `<@${id}>`).join('\n') || '*Henüz kimse katılmadı.*';
+    const pwdStatus = lobi.password ? `🔒 Şifreli Lobi` : `🔓 Açık Lobi (Şifresiz)`;
 
     const embed = new EmbedBuilder()
         .setTitle('🎭 Aynen İnandık! - Özel Oyun Lobisi')
@@ -123,19 +122,24 @@ async function sendLobbyMessage(channel, lobbyId) {
 }
 
 client.on('interactionCreate', async interaction => {
-    if (interaction.isButton()) {
-        const [action, lobbyId] = interaction.customId.split('_');
-        const lobi = lobbies.get(lobbyId);
+    try {
+        if (interaction.isButton()) {
+            const firstUnderscore = interaction.customId.indexOf('_');
+            const action = interaction.customId.substring(0, firstUnderscore);
+            const lobbyId = interaction.customId.substring(firstUnderscore + 1);
+            
+            const lobi = lobbies.get(lobbyId);
 
-        if (!lobi && action !== 'katil' && action !== 'sifre') {
-            return await interaction.reply({ content: '⚠️ Bu lobi artık mevcut değil veya kapatılmış.', flags: MessageFlags.Ephemeral });
-        }
+            if (!lobi && action !== 'katil') {
+                return await interaction.reply({ content: '⚠️ Bu lobi artık mevcut değil veya kapatılmış.', flags: MessageFlags.Ephemeral });
+            }
 
-        try {
             const userId = interaction.user.id;
 
             if (action === 'katil') {
-                if (!lobi) return await interaction.reply({ content: '⚠️ Lobi bulunamadı.', flags: MessageFlags.Ephemeral });
+                if (!lobi) {
+                    return await interaction.reply({ content: '⚠️ Bu lobi kapanmış veya süresi dolmuş.', flags: MessageFlags.Ephemeral });
+                }
                 if (lobi.password) {
                     const modal = new ModalBuilder()
                         .setCustomId(`sifregirmodal_${lobbyId}`)
@@ -167,7 +171,7 @@ client.on('interactionCreate', async interaction => {
 
                 const pwdInput = new TextInputBuilder()
                     .setCustomId('yeni_sifre')
-                    .setLabel('Şifre (Boş bırakırsanız şifre kalkar)')
+                    .setLabel('Şifre (Boş bırakırsanız kalkar)')
                     .setStyle(TextInputStyle.Short)
                     .setRequired(false);
 
@@ -218,63 +222,65 @@ client.on('interactionCreate', async interaction => {
                     return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu oyunu başlatabilir!', flags: MessageFlags.Ephemeral });
                 }
                 if (lobi.players.size < 6) {
-                    return await interaction.reply({ content: '⚠️ Oyunu başlatmak için en az 6 oyuncu gerekiyor!', flags: MessageFlags.Ephemeral });
+                    return await interaction.reply({ content: '⚠️ Başlatmak için en az 6 oyuncu gerekiyor!', flags: MessageFlags.Ephemeral });
                 }
 
                 lobi.started = true;
                 await interaction.update({ content: '🚀 **Oyun kanalları kuruluyor ve roller gizlice dağıtılıyor...**', embeds: [], components: [] });
-                
                 await setupGameChannelsAndStart(lobi);
             }
             else if (action === 'dagit') {
                 if (userId !== lobi.hostId && !interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-                    return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu veya yöneticiler lobiyi dağıtabilir!', flags: MessageFlags.Ephemeral });
+                    return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu veya yöneticiler dağıtabilir!', flags: MessageFlags.Ephemeral });
                 }
                 await cleanupGame(lobi);
                 await interaction.update({ content: '🛑 Lobi ve bu gruba ait tüm özel odalar temizlendi.', embeds: [], components: [] });
             }
-        } catch (error) {
-            console.error('Hata:', error.message);
-        }
-    }
-
-    if (interaction.isModalSubmit()) {
-        const [modalType, lobbyId] = interaction.customId.split('_');
-        const lobi = lobbies.get(lobbyId);
-
-        if (!lobi) {
-            return await interaction.reply({ content: '⚠️ Bu lobi artık aktif değil.', flags: MessageFlags.Ephemeral });
         }
 
-        const userId = interaction.user.id;
+        if (interaction.isModalSubmit()) {
+            const firstUnderscore = interaction.customId.indexOf('_');
+            const modalType = interaction.customId.substring(0, firstUnderscore);
+            const lobbyId = interaction.customId.substring(firstUnderscore + 1);
+            
+            const lobi = lobbies.get(lobbyId);
 
-        if (modalType === 'sifrekoymodal') {
-            const yeniSifre = interaction.fields.getTextInputValue('yeni_sifre');
-            lobi.password = yeniSifre.trim() === '' ? null : yeniSifre;
-            await interaction.reply({ content: lobi.password ? `🔒 Lobi şifresi ayarlandı: **${lobi.password}**` : '🔓 Lobi şifresi kaldırıldı.', flags: MessageFlags.Ephemeral });
-        }
-        else if (modalType === 'sifregirmodal') {
-            const girilen = interaction.fields.getTextInputValue('girilen_sifre');
-            if (girilen === lobi.password) {
-                lobi.players.add(userId);
-                await interaction.reply({ content: '✅ Şifre doğru! Lobiye katıldın.', flags: MessageFlags.Ephemeral });
-            } else {
-                await interaction.reply({ content: '❌ Yanlış şifre!', flags: MessageFlags.Ephemeral });
-            }
-        }
-        else if (modalType === 'surelermodal') {
-            const discTime = parseInt(interaction.fields.getTextInputValue('tartisma_suresi'));
-            const nightTime = parseInt(interaction.fields.getTextInputValue('gece_suresi'));
-
-            if (isNaN(discTime) || isNaN(nightTime) || discTime < 10 || nightTime < 10) {
-                return await interaction.reply({ content: '⚠️ Lütfen geçerli saniye değerleri girin (en az 10 saniye).', flags: MessageFlags.Ephemeral });
+            if (!lobi) {
+                return await interaction.reply({ content: '⚠️ Bu lobi artık aktif değil.', flags: MessageFlags.Ephemeral });
             }
 
-            lobi.settings.discussionTime = discTime;
-            lobi.settings.nightTime = nightTime;
+            const userId = interaction.user.id;
 
-            await interaction.reply({ content: `⏱️ Süreler başarıyla güncellendi!\n• Gündüz Tartışma: **${discTime} saniye**\n• Gece Süresi: **${nightTime} saniye**`, flags: MessageFlags.Ephemeral });
+            if (modalType === 'sifrekoymodal') {
+                const yeniSifre = interaction.fields.getTextInputValue('yeni_sifre');
+                lobi.password = yeniSifre.trim() === '' ? null : yeniSifre;
+                await interaction.reply({ content: lobi.password ? `🔒 Lobi şifresi ayarlandı: **${lobi.password}**` : '🔓 Lobi şifresi kaldırıldı.', flags: MessageFlags.Ephemeral });
+            }
+            else if (modalType === 'sifregirmodal') {
+                const girilen = interaction.fields.getTextInputValue('girilen_sifre');
+                if (girilen === lobi.password) {
+                    lobi.players.add(userId);
+                    await interaction.reply({ content: '✅ Şifre doğru! Lobiye katıldın.', flags: MessageFlags.Ephemeral });
+                } else {
+                    await interaction.reply({ content: '❌ Yanlış şifre!', flags: MessageFlags.Ephemeral });
+                }
+            }
+            else if (modalType === 'surelermodal') {
+                const discTime = parseInt(interaction.fields.getTextInputValue('tartisma_suresi'));
+                const nightTime = parseInt(interaction.fields.getTextInputValue('gece_suresi'));
+
+                if (isNaN(discTime) || isNaN(nightTime) || discTime < 10 || nightTime < 10) {
+                    return await interaction.reply({ content: '⚠️ Lütfen en az 10 saniye olacak şekilde geçerli değerler girin.', flags: MessageFlags.Ephemeral });
+                }
+
+                lobi.settings.discussionTime = discTime;
+                lobi.settings.nightTime = nightTime;
+
+                await interaction.reply({ content: `⏱️ Süreler güncellendi!\n• Tartışma: **${discTime}s**\n• Gece: **${nightTime}s**`, flags: MessageFlags.Ephemeral });
+            }
         }
+    } catch (err) {
+        console.error('Etkileşim hatası:', err);
     }
 });
 
@@ -303,7 +309,7 @@ async function setupGameChannelsAndStart(lobi) {
         let rolePool = ['Mafya Lideri', 'Doktor', 'Polis', 'Şaklaban', 'Masum', 'Masum'];
         if (total >= 8) rolePool.push('Seri Katil', 'Dedektif');
         if (total >= 10) rolePool.push('Hayatta Kalan', 'Gözlemci');
-        while (rolePool.length < total) rolePool.push('Masum');
+        while (rolePool.length < total) rolePool.push('Sempatizan');
 
         rolePool.sort(() => Math.random() - 0.5);
 
@@ -355,10 +361,10 @@ async function setupGameChannelsAndStart(lobi) {
             lobi.channels.push(noteChannel.id);
             lobi.notes[userId] = noteChannel.id;
 
-            await noteChannel.send(`📝 **Kişisel Not Defterin:**\nBu kanal sadece sana özeldir. Eğer oyun içinde **ölürsen** bot bu kanalı herkese açık hale getirecek ve yazdıkların okunacaktır!`);
+            await noteChannel.send(`📝 **Kişisel Not Defterin:**\nBu kanal sadece sana özeldir.`);
         }
 
-        await chatChannel.send(`🚀 **Oyun Başladı!** (Süreler: Gündüz Tartışma: ${lobi.settings.discussionTime}s | Gece: ${lobi.settings.nightTime}s)\nSes kanalına geçebilirsiniz.`);
+        await chatChannel.send(`🚀 **Oyun Başladı!** (Süreler: Gündüz Tartışma: ${lobi.settings.discussionTime}s | Gece: ${lobi.settings.nightTime}s)`);
 
     } catch (err) {
         console.error('Kanal kurulum hatası:', err);
