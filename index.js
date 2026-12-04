@@ -1,7 +1,19 @@
 const dns = require('node:dns');
 const { setGlobalDispatcher, Agent } = require('undici');
+const http = require('http');
 
 dns.setDefaultResultOrder('ipv4first');
+
+// Render uyku modunu (Sleep Mode) engellemek için mini HTTP sunucusu
+const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('Bot aktif ve calisiyor!\n');
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+    console.log(`🌐 Web sunucusu ${PORT} portunda ayakta.`);
+});
 
 const customAgent = new Agent({
     connectTimeout: 60000,
@@ -374,11 +386,3 @@ async function cleanupGame(lobi) {
 
 client.login(process.env.DISCORD_TOKEN);
 ```[cite: 5, 8]
-
----
-
-### Projenin Özeti ve Son Durum:
-1. **Çoklu Lobi Desteği:** 200 kişilik sunucuda isteyen herkes kendi lobisini kurabilir, birden fazla grup aynı anda birbirini etkilemeden oynayabilir[cite: 5].
-2. **Şifreli Girişler:** İsteyen gruplar özel şifre koyarak dışarıdan kimsenin girmesini engelleyebilir[cite: 5].
-3. **Özel Süre Ayarları:** Lobi kurucusu tartışma ve gece sürelerini kendi isteğine göre saniye bazlı ayarlayabilir[cite: 5].
-4. **Otomatik Kanal ve Not Defteri:** Oyun başladığında her gruba özel ses/yazı odaları ve öldüğünde açılacak kişisel not kanalları otomatik oluşturulur[cite: 5].
