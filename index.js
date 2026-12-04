@@ -1,9 +1,11 @@
 const dns = require('node:dns');
 const { setGlobalDispatcher, Agent } = require('undici');
 const http = require('http');
+const https = require('https');
 
 dns.setDefaultResultOrder('ipv4first');
 
+// Render web sunucusu (Port Dinleme)
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Bot aktif ve calisiyor!\n');
@@ -11,8 +13,18 @@ const server = http.createServer((req, res) => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-    console.log(`🌐 Web sunucusu ${PORT} portunda ayakta.`);
+    console.log(`🌐 Web sunucusu ${PORT} portunda calisiyor.`);
 });
+
+// Kendi kendini uyandırma mekanizması (Her 10 dakikada bir)
+const RENDER_URL = process.env.RENDER_EXTERNAL_URL || 'https://aynen-inandik-bot.onrender.com';
+setInterval(() => {
+    https.get(RENDER_URL, (res) => {
+        console.log(`[Ping] Bot uyanik tutuluyor. Durum kodu: ${res.statusCode}`);
+    }).on('error', (err) => {
+        console.error('[Ping Hatasi]:', err.message);
+    });
+}, 10 * 60 * 1000);
 
 const customAgent = new Agent({
     connectTimeout: 60000,
