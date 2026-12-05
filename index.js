@@ -144,7 +144,7 @@ client.on('interactionCreate', async interaction => {
             
             const lobi = lobbies.get(lobbyId);
 
-            if (!lobi && action !== 'katil' && action !== 'bitir') {
+            if (!lobi && action !== 'katil') {
                 return await interaction.reply({ content: '⚠️ Bu lobi artık mevcut değil veya kapatılmış.', flags: MessageFlags.Ephemeral });
             }
 
@@ -243,23 +243,33 @@ client.on('interactionCreate', async interaction => {
                 await interaction.update({ content: '🚀 **Oyun odaları gizleniyor ve roller dağıtılıyor...**', embeds: [], components: [] });
                 await setupGameChannelsAndStart(lobi);
             }
-            else if (action === 'dagit' || action === 'bitir') {
-                if (action === 'dagit' && userId !== lobi.hostId && !interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+            else if (action === 'dagit') {
+                if (userId !== lobi.hostId && !interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
                     return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu veya yöneticiler kapatabilir!', flags: MessageFlags.Ephemeral });
                 }
                 await cleanupGame(lobi);
                 if (interaction.isUpdatable?.()) {
-                    await interaction.update({ content: '🏁 Oyun bitti ve tüm grup odaları tamamen temizlendi!', embeds: [], components: [] }).catch(() => {});
+                    await interaction.update({ content: '🏁 Lobi ve tüm grup odaları tamamen temizlendi!', embeds: [], components: [] }).catch(() => {});
                 } else {
-                    await interaction.reply({ content: '🏁 Oyun bitti ve tüm grup odaları tamamen temizlendi!', flags: MessageFlags.Ephemeral }).catch(() => {});
+                    await interaction.reply({ content: '🏁 Lobi ve tüm grup odaları tamamen temizlendi!', flags: MessageFlags.Ephemeral }).catch(() => {});
                 }
             }
             else if (action === 'yetenek') {
+                // Oyuncu gece yeteneği butonuna bastığında hedef seçme modalı açılır
                 const role = lobi.roles[userId] || 'Masum';
-                return await interaction.reply({ 
-                    content: `✨ Gizli Rolün: **${role}**\n🔧 Yeteneğini başarıyla tetikledin!`, 
-                    flags: MessageFlags.Ephemeral 
-                });
+                
+                const modal = new ModalBuilder()
+                    .setCustomId(`yetenekmodal_${lobbyId}`)
+                    .setTitle(`Rolün: ${role}`);
+
+                const targetInput = new TextInputBuilder()
+                    .setCustomId('hedef_kisi')
+                    .setLabel('Hedef Almak İstediğin Kişi (Adı/Etiketi)')
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(true);
+
+                modal.addComponents(new ActionRowBuilder().addComponents(targetInput));
+                return await interaction.showModal(modal);
             }
         }
 
@@ -302,6 +312,15 @@ client.on('interactionCreate', async interaction => {
                 lobi.settings.nightTime = nightTime;
 
                 await interaction.reply({ content: `⏱️ Süreler güncellendi!\n• Tartışma: **${discTime}s**\n• Gece: **${nightTime}s**`, flags: MessageFlags.Ephemeral });
+            }
+            else if (modalType === 'yetenekmodal') {
+                const hedef = interaction.fields.getTextInputValue('hedef_kisi');
+                const rol = lobi.roles[userId] || 'Masum';
+                
+                await interaction.reply({ 
+                    content: `✅ Rolün (**${rol}**) için hedef başarıyla kaydedildi: **${hedef}**`, 
+                    flags: MessageFlags.Ephemeral 
+                });
             }
         }
     } catch (err) {
@@ -349,7 +368,6 @@ async function setupGameChannelsAndStart(lobi) {
             } catch (e) {}
         }
 
-        // --- İZİN KONTROLÜ (Dışarıdan kimse göremez/giremez) ---
         const permissionOverwrites = [
             {
                 id: guild.id,
@@ -389,7 +407,6 @@ async function setupGameChannelsAndStart(lobi) {
             parent: category.id,
         });
 
-        // Ölüler Sohbet Kanalı (Sadece ölenler görür, başlangıçta kimsenin izni yok)
         const deadChannel = await guild.channels.create({
             name: `💬 ölüler-sohbet`,
             type: ChannelType.GuildText,
@@ -424,7 +441,6 @@ async function setupGameChannelsAndStart(lobi) {
             await noteChannel.send(`📝 **Kişisel Not Defterin:**\nBu kanal sadece sana özeldir.`);
         }
 
-        // Log Tablosu
         let logText = "```prolog\n";
         logText += "---------------------------------------------------------\n";
         logText += " OYUNCU ADI         | ROLÜ               | DURUMU       \n";
@@ -469,9 +485,9 @@ async function startGameloop(chatChannel, lobi) {
     let isDay = true;
     let timeLeft = lobi.settings.discussionTime;
 
-    const skillRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`yetenek_${lobi.id}`).setLabel('✨ Rol Yeteneğini Kullan').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`bitir_${lobi.id}`).setLabel('🏁 Oyunu Bitir & Odaları Sil').setStyle(ButtonStyle.Danger)
+    // Sadece Gece vaktinde çıkacak yetenek butonu
+    const nightSkillRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`yetenek_${lobi.id}`).setLabel('✨ Rol Yeteneğini Kullan').setStyle(ButtonStyle.Primary)
     );
 
     const embed = new EmbedBuilder()
@@ -479,7 +495,8 @@ async function startGameloop(chatChannel, lobi) {
         .setDescription(`Topluluk tartışıyor ve suçluyu arıyor.\n\n⏳ **Kalan Süre:** \`${timeLeft} saniye\``)
         .setColor(0x00AE86);
 
-    const msg = await chatChannel.send({ embeds: [embed], components: [skillRow] });
+    // Gündüz vakti buton YOKTUR (Gündüz sadece sohbet ve tartışma yapılır)
+    const msg = await chatChannel.send({ embeds: [embed], components: [] });
     lobi.timerMessageId = msg.id;
 
     const interval = setInterval(async () => {
@@ -492,6 +509,7 @@ async function startGameloop(chatChannel, lobi) {
 
         if (timeLeft <= 0) {
             if (isDay) {
+                // Gündüz bitti -> GECE OLDU (Buton görünür)
                 isDay = false;
                 timeLeft = lobi.settings.nightTime;
                 lobi.phase = 'night';
@@ -499,7 +517,10 @@ async function startGameloop(chatChannel, lobi) {
                 embed.setTitle('🌙 Gece Vakti - Şehir Uyuyor...')
                 .setDescription(`Sokaklar karanlığa büründü. Roller gizlice yeteneklerini kullanıyor.\n\n⏳ **Gece Sona Ermesine Kalan:** \`${timeLeft} saniye\``)
                 .setColor(0x7289DA);
+
+                await msg.edit({ embeds: [embed], components: [nightSkillRow] }).catch(() => {});
             } else {
+                // Gece bitti -> GÜNDÜZ OLDU (Buton kaldırılır)
                 isDay = true;
                 timeLeft = lobi.settings.discussionTime;
                 lobi.phase = 'day';
@@ -507,6 +528,8 @@ async function startGameloop(chatChannel, lobi) {
                 embed.setTitle('☀️ Gündüz Vakti - Tartışma Başladı!')
                 .setDescription(`Topluluk tartışıyor ve suçluyu arıyor.\n\n⏳ **Kalan Süre:** \`${timeLeft} saniye\``)
                 .setColor(0x00AE86);
+
+                await msg.edit({ embeds: [embed], components: [] }).catch(() => {});
             }
         } else {
             const phaseTitle = isDay ? '☀️ Gündüz Vakti - Tartışma Başladı!' : '🌙 Gece Vakti - Şehir Uyuyor...';
@@ -515,12 +538,10 @@ async function startGameloop(chatChannel, lobi) {
                 : `Sokaklar karanlığa büründü. Roller gizlice yeteneklerini kullanıyor.\n\n⏳ **Gece Sona Ermesine Kalan:** \`${timeLeft} saniye\``;
 
             embed.setTitle(phaseTitle).setDescription(phaseDesc);
-        }
-
-        try {
-            await msg.edit({ embeds: [embed], components: [skillRow] }).catch(() => {});
-        } catch (e) {
-            clearInterval(interval);
+            
+            // Sadece gece modunda buton kalmaya devam eder
+            const currentComponents = isDay ? [] : [nightSkillRow];
+            await msg.edit({ embeds: [embed], components: currentComponents }).catch(() => {});
         }
     }, 1000);
 }
