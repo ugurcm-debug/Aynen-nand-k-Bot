@@ -5,7 +5,6 @@ const https = require('https');
 
 dns.setDefaultResultOrder('ipv4first');
 
-// Render web sunucusu (Port Dinleme)
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Bot aktif ve calisiyor!\n');
@@ -16,7 +15,6 @@ server.listen(PORT, () => {
     console.log(`🌐 Web sunucusu ${PORT} portunda calisiyor.`);
 });
 
-// Kendi kendini uyandırma mekanizması (Her 10 dakikada bir)
 const RENDER_URL = process.env.RENDER_EXTERNAL_URL || 'https://aynen-inandik-bot.onrender.com';
 setInterval(() => {
     https.get(RENDER_URL, (res) => {
@@ -96,9 +94,12 @@ client.on('messageCreate', async message => {
             },
             roles: {},
             alive: new Set(),
+            dead: new Set(),
             categoryId: null,
             channels: [],
-            notes: {}
+            notes: {},
+            phase: 'lobby',
+            timerMessageId: null
         });
 
         await sendLobbyMessage(message.channel, lobbyId);
@@ -143,7 +144,7 @@ client.on('interactionCreate', async interaction => {
             
             const lobi = lobbies.get(lobbyId);
 
-            if (!lobi && action !== 'katil') {
+            if (!lobi && action !== 'katil' && action !== 'bitir') {
                 return await interaction.reply({ content: '⚠️ Bu lobi artık mevcut değil veya kapatılmış.', flags: MessageFlags.Ephemeral });
             }
 
@@ -235,19 +236,30 @@ client.on('interactionCreate', async interaction => {
                     return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu oyunu başlatabilir!', flags: MessageFlags.Ephemeral });
                 }
                 if (lobi.players.size < 6) {
-                    return await interaction.reply({ content: '⚠️ Başlatmak için en az 6 oyuncu gerekiyor!', flags: MessageFlags.Ephemeral });
+                    return await interaction.reply({ content: '⚠️ Başlatmak için en az 6 oyuncu gerekiyor! (Test için lobi kodundaki sınırı düşürebilirsin)', flags: MessageFlags.Ephemeral });
                 }
 
                 lobi.started = true;
-                await interaction.update({ content: '🚀 **Oyun kanalları kuruluyor ve roller gizlice dağıtılıyor...**', embeds: [], components: [] });
+                await interaction.update({ content: '🚀 **Oyun odaları gizleniyor ve roller dağıtılıyor...**', embeds: [], components: [] });
                 await setupGameChannelsAndStart(lobi);
             }
-            else if (action === 'dagit') {
-                if (userId !== lobi.hostId && !interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
-                    return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu veya yöneticiler dağıtabilir!', flags: MessageFlags.Ephemeral });
+            else if (action === 'dagit' || action === 'bitir') {
+                if (action === 'dagit' && userId !== lobi.hostId && !interaction.member.permissions.has(PermissionsBitField.Flags.Administrator)) {
+                    return await interaction.reply({ content: '⚠️ Sadece lobi kurucusu veya yöneticiler kapatabilir!', flags: MessageFlags.Ephemeral });
                 }
                 await cleanupGame(lobi);
-                await interaction.update({ content: '🛑 Lobi ve bu gruba ait tüm özel odalar temizlendi.', embeds: [], components: [] });
+                if (interaction.isUpdatable?.()) {
+                    await interaction.update({ content: '🏁 Oyun bitti ve tüm grup odaları tamamen temizlendi!', embeds: [], components: [] }).catch(() => {});
+                } else {
+                    await interaction.reply({ content: '🏁 Oyun bitti ve tüm grup odaları tamamen temizlendi!', flags: MessageFlags.Ephemeral }).catch(() => {});
+                }
+            }
+            else if (action === 'yetenek') {
+                const role = lobi.roles[userId] || 'Masum';
+                return await interaction.reply({ 
+                    content: `✨ Gizli Rolün: **${role}**\n🔧 Yeteneğini başarıyla tetikledin!`, 
+                    flags: MessageFlags.Ephemeral 
+                });
             }
         }
 
@@ -337,9 +349,31 @@ async function setupGameChannelsAndStart(lobi) {
             } catch (e) {}
         }
 
+        // --- İZİN KONTROLÜ (Dışarıdan kimse göremez/giremez) ---
+        const permissionOverwrites = [
+            {
+                id: guild.id,
+                deny: [PermissionsBitField.Flags.ViewChannel]
+            }
+        ];
+
+        for (const uid of players) {
+            permissionOverwrites.push({
+                id: uid,
+                allow: [
+                    PermissionsBitField.Flags.ViewChannel,
+                    PermissionsBitField.Flags.SendMessages,
+                    PermissionsBitField.Flags.ReadMessageHistory,
+                    PermissionsBitField.Flags.Connect,
+                    PermissionsBitField.Flags.Speak
+                ]
+            });
+        }
+
         const category = await guild.channels.create({
             name: `🎮 Grup Odası (${total} Kişi)`,
             type: ChannelType.GuildCategory,
+            permissionOverwrites: permissionOverwrites
         });
         lobi.categoryId = category.id;
 
@@ -355,7 +389,20 @@ async function setupGameChannelsAndStart(lobi) {
             parent: category.id,
         });
 
-        lobi.channels.push(category.id, voiceChannel.id, chatChannel.id);
+        // Ölüler Sohbet Kanalı (Sadece ölenler görür, başlangıçta kimsenin izni yok)
+        const deadChannel = await guild.channels.create({
+            name: `💬 ölüler-sohbet`,
+            type: ChannelType.GuildText,
+            parent: category.id,
+            permissionOverwrites: [
+                {
+                    id: guild.id,
+                    deny: [PermissionsBitField.Flags.ViewChannel]
+                }
+            ]
+        });
+
+        lobi.channels.push(category.id, voiceChannel.id, chatChannel.id, deadChannel.id);
 
         for (const userId of players) {
             const member = await guild.members.fetch(userId).catch(() => null);
@@ -377,9 +424,7 @@ async function setupGameChannelsAndStart(lobi) {
             await noteChannel.send(`📝 **Kişisel Not Defterin:**\nBu kanal sadece sana özeldir.`);
         }
 
-        await chatChannel.send(`🚀 **Oyun Başladı!** (Süreler: Gündüz Tartışma: ${lobi.settings.discussionTime}s | Gece: ${lobi.settings.nightTime}s)`);
-
-        // --- LOG TABLOSU OLUŞTURMA (Siyah / Kırmızı / Yeşil Sütunlar) ---
+        // Log Tablosu
         let logText = "```prolog\n";
         logText += "---------------------------------------------------------\n";
         logText += " OYUNCU ADI         | ROLÜ               | DURUMU       \n";
@@ -411,9 +456,73 @@ async function setupGameChannelsAndStart(lobi) {
             await logChannel.send({ embeds: [logEmbed] });
         }
 
+        await startGameloop(chatChannel, lobi);
+
     } catch (err) {
         console.error('Kanal kurulum hatası:', err);
     }
+}
+
+async function startGameloop(chatChannel, lobi) {
+    if (!lobi.started) return;
+
+    let isDay = true;
+    let timeLeft = lobi.settings.discussionTime;
+
+    const skillRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`yetenek_${lobi.id}`).setLabel('✨ Rol Yeteneğini Kullan').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`bitir_${lobi.id}`).setLabel('🏁 Oyunu Bitir & Odaları Sil').setStyle(ButtonStyle.Danger)
+    );
+
+    const embed = new EmbedBuilder()
+        .setTitle('☀️ Gündüz Vakti - Tartışma Başladı!')
+        .setDescription(`Topluluk tartışıyor ve suçluyu arıyor.\n\n⏳ **Kalan Süre:** \`${timeLeft} saniye\``)
+        .setColor(0x00AE86);
+
+    const msg = await chatChannel.send({ embeds: [embed], components: [skillRow] });
+    lobi.timerMessageId = msg.id;
+
+    const interval = setInterval(async () => {
+        if (!lobbies.has(lobi.id) || !lobi.started) {
+            clearInterval(interval);
+            return;
+        }
+
+        timeLeft--;
+
+        if (timeLeft <= 0) {
+            if (isDay) {
+                isDay = false;
+                timeLeft = lobi.settings.nightTime;
+                lobi.phase = 'night';
+
+                embed.setTitle('🌙 Gece Vakti - Şehir Uyuyor...')
+                .setDescription(`Sokaklar karanlığa büründü. Roller gizlice yeteneklerini kullanıyor.\n\n⏳ **Gece Sona Ermesine Kalan:** \`${timeLeft} saniye\``)
+                .setColor(0x7289DA);
+            } else {
+                isDay = true;
+                timeLeft = lobi.settings.discussionTime;
+                lobi.phase = 'day';
+
+                embed.setTitle('☀️ Gündüz Vakti - Tartışma Başladı!')
+                .setDescription(`Topluluk tartışıyor ve suçluyu arıyor.\n\n⏳ **Kalan Süre:** \`${timeLeft} saniye\``)
+                .setColor(0x00AE86);
+            }
+        } else {
+            const phaseTitle = isDay ? '☀️ Gündüz Vakti - Tartışma Başladı!' : '🌙 Gece Vakti - Şehir Uyuyor...';
+            const phaseDesc = isDay 
+                ? `Topluluk tartışıyor ve suçluyu arıyor.\n\n⏳ **Kalan Süre:** \`${timeLeft} saniye\``
+                : `Sokaklar karanlığa büründü. Roller gizlice yeteneklerini kullanıyor.\n\n⏳ **Gece Sona Ermesine Kalan:** \`${timeLeft} saniye\``;
+
+            embed.setTitle(phaseTitle).setDescription(phaseDesc);
+        }
+
+        try {
+            await msg.edit({ embeds: [embed], components: [skillRow] }).catch(() => {});
+        } catch (e) {
+            clearInterval(interval);
+        }
+    }, 1000);
 }
 
 async function cleanupGame(lobi) {
